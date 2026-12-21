@@ -34,7 +34,7 @@ async function hit(path: string, method = 'GET') {
   }
 
   const out = await apiHandler(event)
-  return { out, res }
+  return { event, out, res }
 }
 
 describe('api catch-all handler', () => {
@@ -154,5 +154,76 @@ describe('api catch-all handler', () => {
     const indexHandler = (await import('~~/server/routes/api/index')).default
 
     expect(indexHandler).toBe(apiHandler)
+  })
+
+  it('passes event to useRuntimeConfig only for docs paths', async () => {
+    const useRuntimeConfigMock = vi.fn(() => ({
+      docsEnabled: true,
+      public: { version: pkg.version },
+    }))
+    vi.stubGlobal('useRuntimeConfig', useRuntimeConfigMock)
+    try {
+      await hit('/api/health-check')
+      expect(useRuntimeConfigMock).not.toHaveBeenCalled()
+
+      for (const path of ['/api', '/api/', '/api/spec.json']) {
+        useRuntimeConfigMock.mockClear()
+        const { event } = await hit(path)
+        expect(useRuntimeConfigMock).toHaveBeenCalledExactlyOnceWith(event)
+      }
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps health-check and docs working and returns 503 on fritz-dyndns when managed-token config is invalid', async () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({
+      docsEnabled: true,
+      cloudflareApiToken: 'cf-only-token',
+      domainTokens: '',
+      public: { version: pkg.version },
+    }))
+    try {
+      const health = await hit('/api/health-check')
+      expect((health.out as Response).status).toBe(200)
+      expect((await (health.out as Response).json()).state).toBe('ok')
+
+      const docs = await hit('/api')
+      expect((docs.out as Response).status).toBe(200)
+
+      const spec = await hit('/api/spec.json')
+      expect((spec.out as Response).status).toBe(200)
+
+      const dyndns = await hit('/api/fritz-dyndns?token=t&zone=example.com&record=home.example.com&ipv4=203.0.113.1')
+      expect((dyndns.out as Response).status).toBe(503)
+      expect(cf.ctor).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+
+    vi.stubGlobal('useRuntimeConfig', () => ({
+      docsEnabled: false,
+      cloudflareApiToken: 'cf-only-token',
+      domainTokens: '',
+      public: { version: pkg.version },
+    }))
+    try {
+      const docs = await hit('/api')
+      expect(docs.out).toBe('Not Found')
+      expect(docs.res.statusCode).toBe(404)
+
+      const spec = await hit('/api/spec.json')
+      expect(spec.out).toBe('Not Found')
+      expect(spec.res.statusCode).toBe(404)
+
+      const health = await hit('/api/health-check')
+      expect((health.out as Response).status).toBe(200)
+      expect((await (health.out as Response).json()).state).toBe('ok')
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

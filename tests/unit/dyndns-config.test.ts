@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import pkg from '~~/package.json'
-import { getDynDnsConfig } from '~~/server/utils/dyndnsConfig'
+import { getDynDnsConfig, isDocsEnabled } from '~~/server/utils/dyndnsConfig'
 
 function stubConfig(overrides: Record<string, unknown>) {
   vi.stubGlobal('useRuntimeConfig', () => ({
@@ -245,5 +245,65 @@ describe('getDynDnsConfig', () => {
       domainTokens: JSON.stringify({ 'home.example.com': 'sha256:abcd' }),
     })
     expect(() => getDynDnsConfig()).toThrow('sha256:<64-hex>')
+  })
+})
+
+describe('isDocsEnabled', () => {
+  it('defaults to true when docsEnabled is absent', () => {
+    stubConfig({})
+    expect(isDocsEnabled()).toBe(true)
+  })
+
+  it('parses boolean and string values and falls back to true on invalid input', () => {
+    stubConfig({ docsEnabled: false })
+    expect(isDocsEnabled()).toBe(false)
+
+    stubConfig({ docsEnabled: 'false' })
+    expect(isDocsEnabled()).toBe(false)
+
+    stubConfig({ docsEnabled: '0' })
+    expect(isDocsEnabled()).toBe(false)
+
+    stubConfig({ docsEnabled: true })
+    expect(isDocsEnabled()).toBe(true)
+
+    stubConfig({ docsEnabled: 'true' })
+    expect(isDocsEnabled()).toBe(true)
+
+    stubConfig({ docsEnabled: '1' })
+    expect(isDocsEnabled()).toBe(true)
+
+    stubConfig({ docsEnabled: 'invalid' })
+    expect(isDocsEnabled()).toBe(true)
+  })
+
+  it('passes the optional H3Event through to useRuntimeConfig', () => {
+    const useRuntimeConfigMock = vi.fn(() => ({
+      docsEnabled: false,
+      public: { version: pkg.version },
+    }))
+    vi.stubGlobal('useRuntimeConfig', useRuntimeConfigMock)
+    const fakeEvent = { context: {} } as never
+
+    expect(isDocsEnabled(fakeEvent)).toBe(false)
+    expect(useRuntimeConfigMock).toHaveBeenCalledExactlyOnceWith(fakeEvent)
+  })
+
+  it('does not throw when managed-token config or numeric bounds are invalid', () => {
+    stubConfig({
+      docsEnabled: true,
+      cloudflareApiToken: 'cf-only-token',
+      domainTokens: '',
+      defaultTtl: 0,
+    })
+    expect(isDocsEnabled()).toBe(true)
+
+    stubConfig({
+      docsEnabled: false,
+      cloudflareApiToken: 'cf-secret',
+      domainTokens: '{invalid-json',
+      defaultTtl: 0,
+    })
+    expect(isDocsEnabled()).toBe(false)
   })
 })

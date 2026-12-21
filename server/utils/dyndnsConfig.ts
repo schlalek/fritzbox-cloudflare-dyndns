@@ -163,10 +163,19 @@ function parseInteger(raw: unknown, fallback: number): number {
   return fallback
 }
 
-export function getDynDnsConfig(event?: H3Event): DynDnsConfig {
-  const runtimeConfig = (event
+function readRuntimeConfig(event?: H3Event): Record<string, unknown> {
+  return (event
     ? useRuntimeConfig(event)
     : useRuntimeConfig()) as Record<string, unknown>
+}
+
+export function isDocsEnabled(event?: H3Event): boolean {
+  const runtimeConfig = readRuntimeConfig(event)
+  return parseBoolean(runtimeConfig.docsEnabled, DEFAULT_CONFIG.docsEnabled)
+}
+
+export function getDynDnsConfig(event?: H3Event): DynDnsConfig {
+  const runtimeConfig = readRuntimeConfig(event)
 
   const defaultTtl = parseInteger(runtimeConfig.defaultTtl, DEFAULT_CONFIG.defaultTtl)
   if (defaultTtl !== 1 && (defaultTtl < 60 || defaultTtl > 86_400)) {
