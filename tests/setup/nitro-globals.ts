@@ -30,6 +30,8 @@ Object.assign(globalThis, {
     cfTimeoutMs: 10_000,
     cfMaxRetries: 2,
     docsEnabled: true,
+    cloudflareApiToken: '',
+    domainTokens: '',
     public: { version: pkg.version },
   }),
 })

@@ -9,11 +9,13 @@ import {
   INVALID_IPV6_MESSAGE,
   INVALID_IPV6_PREFIX_MESSAGE,
   INVALID_IPV6_SUFFIX_MESSAGE,
+  INVALID_UPDATE_TOKEN_MESSAGE,
   MISSING_IP_MESSAGE,
   MISSING_IPV6_PREFIX_MESSAGE,
   MISSING_IPV6_SUFFIX_MESSAGE,
   MISSING_TOKEN_MESSAGE,
   RATE_LIMIT_MESSAGE,
+  recordNotAllowed,
   SERVICE_UNAVAILABLE_MESSAGE,
   suffixRecordNotListed,
   UPSTREAM_UNREACHABLE_MESSAGE,
@@ -28,6 +30,10 @@ describe('dyndns messages', () => {
 
   it('names the zone that is not allowed', () => {
     expect(zoneNotAllowed('example.com')).toBe('Zone "example.com" is not allowed on this instance.')
+  })
+
+  it('names the record that is not allowed for this token', () => {
+    expect(recordNotAllowed('fritz.example.com')).toBe('Record "fritz.example.com" is not allowed for this token.')
   })
 
   it('names the record that has no A record', () => {
@@ -57,5 +63,6 @@ describe('dyndns messages', () => {
     expect(CF_RATE_LIMIT_MESSAGE).toBe('Cloudflare rate limit exceeded.')
     expect(UPSTREAM_UNREACHABLE_MESSAGE).toBe('Cloudflare API unreachable.')
     expect(SERVICE_UNAVAILABLE_MESSAGE).toBe('Service Unavailable')
+    expect(INVALID_UPDATE_TOKEN_MESSAGE).toBe('Invalid update token.')
   })
 })
