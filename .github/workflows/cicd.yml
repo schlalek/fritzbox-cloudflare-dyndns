@@ -1,5 +1,8 @@
 name: Build & Deploy
 
+permissions:
+  contents: read
+
 concurrency:
   group: 'workflow = ${{ github.workflow }}, ref = ${{ github.event.ref }}, pr = ${{ github.event.pull_request.id }}'
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -12,6 +15,7 @@ on:
   push:
     branches: [main, released]
   pull_request:
+  workflow_dispatch:
 jobs:
   setup-stage:
     timeout-minutes: 1
@@ -155,7 +159,7 @@ jobs:
     name: Build 🏗️ & Deploy 🚀 (${{ needs.setup-stage.outputs.env-name }})
     environment: ${{ needs.setup-stage.outputs.env-name }}
     needs: [setup-stage, lint, typecheck, test, browser]
-    if: contains(fromJson('["staging", "production"]'), needs.setup-stage.outputs.env-name)
+    if: (github.repository == 'piscis/fritzbox-cloudflare-dyndns-vercel' || vars.PHASE_DEPLOY_ENABLED == 'true') && contains(fromJson('["staging", "production"]'), needs.setup-stage.outputs.env-name)
     runs-on: ubuntu-latest
 
     env:
