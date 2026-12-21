@@ -5,6 +5,7 @@ import noCacheHeaders from '~~/server/router/middlewares/noCacheHeaders'
 import { recordAnalyticsPoint } from '~~/server/utils/analytics'
 import { createCloudflareService } from '~~/server/utils/cloudflareClient'
 import { getCloudflareEnv } from '~~/server/utils/cloudflareEnv'
+import { resolveRequestAuth } from '~~/server/utils/domainAuth'
 import { createDynDnsCache } from '~~/server/utils/dyndnsCache'
 import { getDynDnsConfig } from '~~/server/utils/dyndnsConfig'
 import { performUpdate } from '~~/server/utils/dyndnsService'
@@ -64,7 +65,7 @@ function trimOptional(value: string | undefined): string | undefined {
 }
 
 const querySchema = z.object({
-  token: z.string().optional().describe('Cloudflare API token. Optional when supplied via Authorization header.'),
+  token: z.string().optional().describe('Cloudflare API token (or per-domain update token when managed-token mode is enabled). Optional when supplied via Authorization header.'),
   zone: z.string().min(1).describe('Cloudflare zone name, e.g. example.com.'),
   record: stringOrArraySchema.describe('Record label(s) or FQDN(s), comma-separated or repeated. Use @ or the zone name for the apex.'),
   ipv4: z.string().optional().describe('IPv4 address for A records.'),
@@ -205,7 +206,7 @@ const querySchema = z.object({
 })
 
 const headersSchema = z.object({
-  authorization: z.string().optional().describe('Optional Authorization header using Bearer or HTTP Basic (token as password).'),
+  authorization: z.string().optional().describe('Optional Authorization header using Bearer or HTTP Basic (Cloudflare API token, or per-domain update token in managed-token mode, as password).'),
 }).optional()
 
 export const fritzDynDnsRoute = os
@@ -221,7 +222,7 @@ export const fritzDynDnsRoute = os
 Updates existing (or optionally creates missing) **A** and **AAAA** records in a Cloudflare DNS zone.
 Accepts a single record or multiple records (comma-separated or repeated), relative labels, \`@\` for the zone apex, or full FQDNs.
 Supports optional per-record LAN host IPv6 updates via **ipv6prefix** and **ipv6suffix**.
-Provide the Cloudflare API token via **?token=**, \`Authorization: Bearer <token>\`, or HTTP Basic password.
+Provide the Cloudflare API token (or per-domain update token when managed-token mode is enabled) via **?token=**, \`Authorization: Bearer <token>\`, or HTTP Basic password.
     `,
     inputStructure: 'detailed',
     outputStructure: 'detailed',
@@ -304,10 +305,14 @@ Provide the Cloudflare API token via **?token=**, \`Authorization: Bearer <token
       }
     }
 
+    let secretsToRedact: string[] = [token]
+
     try {
-      const config = getDynDnsConfig()
+      const config = getDynDnsConfig(context.nitroContext)
+      const auth = await resolveRequestAuth(token, config)
+      secretsToRedact = auth.secretsToRedact
       const cache = createDynDnsCache(env.DYNDNS_CACHE, config)
-      const cfService = createCloudflareService(token, config, cache)
+      const cfService = createCloudflareService(auth.cloudflareApiToken, config, cache)
       const result = await performUpdate(
         {
           zone,
@@ -315,6 +320,7 @@ Provide the Cloudflare API token via **?token=**, \`Authorization: Bearer <token
           ipv4,
           ipv6,
           ipv6Overrides,
+          authorizedFqdns: auth.authorizedFqdns,
         },
         config,
         cfService,
@@ -351,7 +357,7 @@ Provide the Cloudflare API token via **?token=**, \`Authorization: Bearer <token
       }
     }
     catch (error) {
-      logger.error(redactToken(error, token))
+      logger.error(redactToken(error, secretsToRedact))
 
       if (error instanceof ORPCError) {
         throw error

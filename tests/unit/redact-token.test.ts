@@ -58,6 +58,20 @@ describe('redactToken', () => {
 
       expect(result).toBe('a account with an abundance of a')
     })
+
+    it('redacts multiple secrets passed as an array while ignoring short entries', () => {
+      const second = 'cf_server_secret_98765'
+      const error = new Error(`caller ${TOKEN} rejected with ${second} a`, {
+        cause: { details: `${TOKEN} / ${second}` },
+      })
+      error.stack = `Error: fail ${TOKEN} ${second}`
+
+      const result = redactToken(error, [TOKEN, second, 'a']) as Error & { cause: { details: string } }
+
+      expect(result.message).toBe('caller *** rejected with *** a')
+      expect(result.stack).toBe('Error: fail *** ***')
+      expect(result.cause.details).toBe('*** / ***')
+    })
   })
 
   describe('errors', () => {

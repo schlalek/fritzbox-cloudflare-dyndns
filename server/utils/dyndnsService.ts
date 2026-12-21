@@ -11,7 +11,7 @@ import {
   ZoneNotFoundError,
 } from '~~/server/utils/dyndnsErrors'
 import { normalizeZone } from '~~/server/utils/normalizeRecords'
-import { aaaaRecordNotFound, aRecordNotFound, zoneNotAllowed } from '~~/shared/dyndnsMessages'
+import { aaaaRecordNotFound, aRecordNotFound, recordNotAllowed, zoneNotAllowed } from '~~/shared/dyndnsMessages'
 
 const MAX_CONCURRENCY = 5
 
@@ -21,6 +21,7 @@ export interface PerformUpdateInput {
   ipv4?: string
   ipv6?: string
   ipv6Overrides?: Map<string, string>
+  authorizedFqdns?: ReadonlySet<string> | null
 }
 
 export interface PerformUpdateResult {
@@ -36,6 +37,7 @@ export interface PerformDynDns2Input {
   hostnames: string[]
   myip?: string
   myipv6?: string
+  authorizedFqdns?: ReadonlySet<string> | null
 }
 
 export interface PerformDynDns2Result {
@@ -174,6 +176,14 @@ export async function performUpdate(
 ): Promise<PerformUpdateResult> {
   const zone = normalizeZone(input.zone)
 
+  if (input.authorizedFqdns) {
+    for (const fqdn of input.fqdns) {
+      if (!input.authorizedFqdns.has(fqdn)) {
+        throw new AuthorizationError(recordNotAllowed(fqdn))
+      }
+    }
+  }
+
   if (config.allowedZones.length > 0 && !config.allowedZones.includes(zone)) {
     throw new ZoneNotAllowedError(zoneNotAllowed(zone))
   }
@@ -246,6 +256,13 @@ export async function performDynDns2Update(
 
     if (items.length === 0) {
       lines.push('nohost')
+      actions.push('error')
+      hasError = true
+      continue
+    }
+
+    if (input.authorizedFqdns && !input.authorizedFqdns.has(hostname)) {
+      lines.push('!yours')
       actions.push('error')
       hasError = true
       continue

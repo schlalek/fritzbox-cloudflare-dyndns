@@ -21,3 +21,7 @@ stores one. Everything that could echo a request back is built so the token stay
 - **Tests**: only validation failures are exercised over HTTP. Input validation runs before
   `new Cloudflare()`, so no e2e request reaches the real API. The DynDNS happy path is
   covered only by unit tests with the SDK mocked.
+
+Self-hosted deployments that manage only their own domains can alternatively opt into
+server-held Cloudflare API tokens with SHA-256-hashed per-domain update tokens; see
+[ADR 0012](./0012-optional-managed-domain-tokens.md).

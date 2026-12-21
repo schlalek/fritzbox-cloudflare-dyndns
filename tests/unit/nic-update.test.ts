@@ -6,6 +6,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import pkg from '~~/package.json'
 import nicUpdateHandler from '~~/server/routes/nic/update.get'
+import { sha256Bytes } from '~~/server/utils/domainAuth'
 import { A_RECORD, AAAA_RECORD, asyncIterable, throwingAsyncIterable, ZONE } from '../helpers/cloudflare-mock'
 import { createH3Event } from '../helpers/h3'
 
@@ -58,6 +59,8 @@ const runtimeState = vi.hoisted(() => ({
   cfTimeoutMs: 10_000,
   cfMaxRetries: 2,
   docsEnabled: true,
+  cloudflareApiToken: '',
+  domainTokens: '',
 }))
 
 vi.stubGlobal('useRuntimeConfig', () => ({
@@ -104,6 +107,8 @@ beforeEach(() => {
   logSummary.mockClear()
   runtimeState.allowedZones = ''
   runtimeState.createMissingRecords = false
+  runtimeState.cloudflareApiToken = ''
+  runtimeState.domainTokens = ''
   cf.zonesList.mockReturnValue(asyncIterable([ZONE]))
   cf.recordsList.mockReturnValue(asyncIterable([A_RECORD, AAAA_RECORD]))
   cf.recordsUpdate.mockResolvedValue({})
@@ -248,5 +253,98 @@ describe('gET /nic/update (dyndns2)', () => {
     expect(body).toBe('911')
     expect(log.error).toHaveBeenCalledOnce()
     spy.mockRestore()
+  })
+})
+
+describe('gET /nic/update · managed-token mode', () => {
+  const SERVER_TOKEN = 'cf-server-managed-secret'
+  const CALLER_TOKEN = 'nic-domain-token-12345'
+
+  async function sha256Hex(value: string): Promise<string> {
+    const bytes = await sha256Bytes(value)
+    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+  }
+
+  beforeEach(async () => {
+    cf.ctor.mockClear()
+    cf.zonesList.mockClear()
+    cf.recordsList.mockClear()
+    cf.recordsUpdate.mockClear()
+    const hash = await sha256Hex(CALLER_TOKEN)
+    runtimeState.cloudflareApiToken = SERVER_TOKEN
+    runtimeState.domainTokens = JSON.stringify({
+      'fritz.example.com': `sha256:${hash}`,
+    })
+  })
+
+  it('uses the server Cloudflare token for authorized Basic and Bearer updates', async () => {
+    const basic = await callNic('/nic/update?hostname=fritz.example.com&myip=9.9.9.9', {
+      authorization: `Basic ${btoa(`fritz:${CALLER_TOKEN}`)}`,
+    })
+    expect(basic.status).toBe(200)
+    expect(basic.body).toBe('good 9.9.9.9')
+    expect(cf.ctor).toHaveBeenLastCalledWith(expect.objectContaining({ apiToken: SERVER_TOKEN }))
+
+    const bearer = await callNic(`/nic/update?hostname=fritz.example.com&myip=${A_RECORD.content}`, {
+      authorization: `Bearer ${CALLER_TOKEN}`,
+    })
+    expect(bearer.status).toBe(200)
+    expect(bearer.body).toBe(`nochg ${A_RECORD.content}`)
+    expect(cf.ctor).toHaveBeenLastCalledWith(expect.objectContaining({ apiToken: SERVER_TOKEN }))
+  })
+
+  it('returns 401 badauth without constructing Cloudflare for an invalid update token', async () => {
+    const res = await callNic('/nic/update?hostname=fritz.example.com&myip=9.9.9.9', {
+      authorization: `Bearer wrong-update-token-9999`,
+    })
+
+    expect(res.status).toBe(401)
+    expect(res.body).toBe('badauth')
+    expect(cf.ctor).not.toHaveBeenCalled()
+  })
+
+  it('returns !yours without looking up zones for unauthorized hostnames in single or mixed requests', async () => {
+    const denied = await callNic('/nic/update?hostname=denied.example.com&myip=9.9.9.9', {
+      authorization: `Bearer ${CALLER_TOKEN}`,
+    })
+    expect(denied.status).toBe(200)
+    expect(denied.body).toBe('!yours')
+    expect(cf.zonesList).not.toHaveBeenCalled()
+
+    const mixed = await callNic('/nic/update?hostname=fritz.example.com,denied.example.com&myip=9.9.9.9', {
+      authorization: `Bearer ${CALLER_TOKEN}`,
+    })
+    expect(mixed.status).toBe(200)
+    expect(mixed.body).toBe('good 9.9.9.9\n!yours')
+    expect(cf.zonesList).toHaveBeenCalledTimes(1)
+  })
+
+  it('redacts both caller and server tokens when an unexpected error is logged', async () => {
+    const spy = vi.spyOn(await import('~~/server/utils/dyndnsService'), 'performDynDns2Update')
+      .mockRejectedValueOnce(new Error(`boom ${CALLER_TOKEN} ${SERVER_TOKEN}`))
+
+    const res = await callNic('/nic/update?hostname=fritz.example.com&myip=9.9.9.9', {
+      authorization: `Bearer ${CALLER_TOKEN}`,
+    })
+
+    expect(res.status).toBe(500)
+    expect(res.body).toBe('911')
+    expect(log.error).toHaveBeenCalledOnce()
+    const logged = log.error.mock.calls[0]?.[0] as Error
+    expect(logged.message).not.toContain(CALLER_TOKEN)
+    expect(logged.message).not.toContain(SERVER_TOKEN)
+    spy.mockRestore()
+  })
+
+  it('fails closed with 500 911 without constructing Cloudflare when half-configured', async () => {
+    runtimeState.domainTokens = ''
+
+    const res = await callNic('/nic/update?hostname=fritz.example.com&myip=9.9.9.9', {
+      authorization: `Bearer ${CALLER_TOKEN}`,
+    })
+
+    expect(res.status).toBe(500)
+    expect(res.body).toBe('911')
+    expect(cf.ctor).not.toHaveBeenCalled()
   })
 })

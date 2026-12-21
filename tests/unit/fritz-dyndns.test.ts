@@ -11,13 +11,16 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import pkg from '~~/package.json'
 import { fritzDynDnsRoute } from '~~/server/router/procedures/fritz-dyndns'
+import { sha256Bytes } from '~~/server/utils/domainAuth'
 import {
   aaaaRecordNotFound,
   aRecordNotFound,
   AUTH_FAILED_MESSAGE,
   AUTHZ_FAILED_MESSAGE,
   CF_RATE_LIMIT_MESSAGE,
+  INVALID_UPDATE_TOKEN_MESSAGE,
   RATE_LIMIT_MESSAGE,
+  recordNotAllowed,
   SERVICE_UNAVAILABLE_MESSAGE,
   UPSTREAM_UNREACHABLE_MESSAGE,
   zoneNotAllowed,
@@ -81,6 +84,8 @@ const runtimeState = vi.hoisted(() => ({
   cfTimeoutMs: 10_000,
   cfMaxRetries: 2,
   docsEnabled: true,
+  cloudflareApiToken: '',
+  domainTokens: '',
 }))
 
 vi.stubGlobal('useRuntimeConfig', () => ({
@@ -162,6 +167,8 @@ beforeEach(() => {
   runtimeState.defaultProxied = false
   runtimeState.cfTimeoutMs = 10_000
   runtimeState.cfMaxRetries = 2
+  runtimeState.cloudflareApiToken = ''
+  runtimeState.domainTokens = ''
 })
 
 describe('fritz-dyndns · happy paths', () => {
@@ -591,5 +598,134 @@ describe('fritz-dyndns · upstream failures', () => {
     const error = await expectOrpcError(invoke({ ...BASE_QUERY, ipv4: '9.9.9.9' }).result)
 
     expect(JSON.stringify(error)).not.toContain('cf-token')
+  })
+})
+
+describe('fritz-dyndns · managed-token mode', () => {
+  const SERVER_TOKEN = 'cf-server-managed-secret'
+  const CALLER_TOKEN = 'domain-update-token-12345'
+
+  async function sha256Hex(value: string): Promise<string> {
+    const bytes = await sha256Bytes(value)
+    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+  }
+
+  beforeEach(async () => {
+    cf.ctor.mockClear()
+    cf.zonesList.mockClear()
+    cf.recordsList.mockClear()
+    cf.recordsUpdate.mockClear()
+    const hash = await sha256Hex(CALLER_TOKEN)
+    runtimeState.cloudflareApiToken = SERVER_TOKEN
+    runtimeState.domainTokens = JSON.stringify({
+      'fritz.example.com': `sha256:${hash}`,
+      'nas.example.com': `sha256:${hash}`,
+    })
+  })
+
+  it('uses the server Cloudflare token for authorized single and multi-record updates', async () => {
+    const nasA = { ...A_RECORD, id: 'nas-a', name: 'nas.example.com' }
+    cf.zonesList.mockReturnValue(asyncIterable([ZONE]))
+    cf.recordsList.mockImplementation(({ name }: { name: { exact: string } }) => {
+      if (name.exact === 'fritz.example.com') {
+        return asyncIterable([A_RECORD])
+      }
+      return asyncIterable([nasA])
+    })
+    cf.recordsUpdate.mockResolvedValue({})
+
+    const single = await invoke({
+      token: CALLER_TOKEN,
+      zone: 'example.com',
+      record: 'fritz.example.com',
+      ipv4: '9.9.9.9',
+    }).result
+    expect(single.status).toBe(200)
+    expect(cf.ctor).toHaveBeenLastCalledWith(expect.objectContaining({ apiToken: SERVER_TOKEN }))
+
+    const multi = await invoke({
+      token: CALLER_TOKEN,
+      zone: 'example.com',
+      record: 'fritz,nas',
+      ipv4: '9.9.9.9',
+    }).result
+    expect(multi.status).toBe(200)
+    expect(multi.body.results).toHaveLength(2)
+    expect(cf.ctor).toHaveBeenLastCalledWith(expect.objectContaining({ apiToken: SERVER_TOKEN }))
+  })
+
+  it('returns 401 and never constructs Cloudflare for an invalid update token', async () => {
+    const error = await expectOrpcError(invoke({
+      token: 'wrong-update-token-9999',
+      zone: 'example.com',
+      record: 'fritz.example.com',
+      ipv4: '9.9.9.9',
+    }).result)
+
+    expect(error.code).toBe('UNAUTHORIZED')
+    expect(error.status).toBe(401)
+    expect(error.message).toBe(INVALID_UPDATE_TOKEN_MESSAGE)
+    expect(cf.ctor).not.toHaveBeenCalled()
+  })
+
+  it('returns 403 without calling Cloudflare APIs when single or mixed records are unauthorized', async () => {
+    const singleError = await expectOrpcError(invoke({
+      token: CALLER_TOKEN,
+      zone: 'example.com',
+      record: 'secret.example.com',
+      ipv4: '9.9.9.9',
+    }).result)
+
+    expect(singleError.code).toBe('FORBIDDEN')
+    expect(singleError.status).toBe(403)
+    expect(singleError.message).toBe(recordNotAllowed('secret.example.com'))
+    expect(cf.zonesList).not.toHaveBeenCalled()
+    expect(cf.recordsList).not.toHaveBeenCalled()
+    expect(cf.recordsUpdate).not.toHaveBeenCalled()
+
+    const mixedError = await expectOrpcError(invoke({
+      token: CALLER_TOKEN,
+      zone: 'example.com',
+      record: 'fritz,other',
+      ipv4: '9.9.9.9',
+    }).result)
+
+    expect(mixedError.code).toBe('FORBIDDEN')
+    expect(mixedError.status).toBe(403)
+    expect(mixedError.message).toBe(recordNotAllowed('other.example.com'))
+    expect(cf.zonesList).not.toHaveBeenCalled()
+  })
+
+  it('redacts both caller and server tokens from error logs on upstream failures', async () => {
+    cf.zonesList.mockReturnValue(throwingAsyncIterable(new Error(`failed ${CALLER_TOKEN} and ${SERVER_TOKEN}`)))
+
+    const error = await expectOrpcError(invoke({
+      token: CALLER_TOKEN,
+      zone: 'example.com',
+      record: 'fritz.example.com',
+      ipv4: '9.9.9.9',
+    }).result)
+
+    expect(error.code).toBe('INTERNAL_SERVER_ERROR')
+    expect(error.status).toBe(503)
+    expect(log.error).toHaveBeenCalledOnce()
+    const logged = log.error.mock.calls[0]?.[0] as Error
+    expect(logged.message).not.toContain(CALLER_TOKEN)
+    expect(logged.message).not.toContain(SERVER_TOKEN)
+  })
+
+  it('fails closed with 503 without constructing Cloudflare when half-configured', async () => {
+    runtimeState.domainTokens = ''
+
+    const error = await expectOrpcError(invoke({
+      token: CALLER_TOKEN,
+      zone: 'example.com',
+      record: 'fritz.example.com',
+      ipv4: '9.9.9.9',
+    }).result)
+
+    expect(error.code).toBe('INTERNAL_SERVER_ERROR')
+    expect(error.status).toBe(503)
+    expect(cf.ctor).not.toHaveBeenCalled()
   })
 })

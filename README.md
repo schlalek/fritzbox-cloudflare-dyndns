@@ -238,9 +238,11 @@ Check out the [deployment documentation](https://nuxt.com/docs/getting-started/d
 
 ### Environment variables
 
-None of these is a runtime secret. The Cloudflare API token this service uses to change
-DNS is the one your FRITZ!Box sends as the `token` query parameter (or `Authorization`
-header) on every request — it is never read from the environment and never stored.
+By default, none of these is a runtime secret: the Cloudflare API token this service uses
+to change DNS is the one your FRITZ!Box sends as the `token` query parameter (or
+`Authorization` header) on every request. Self-hosted Instances can optionally opt into
+[managed-token mode](#optional-managed-token-mode-self-hosting) by setting both
+`NUXT_CLOUDFLARE_API_TOKEN` and `NUXT_DOMAIN_TOKENS` as runtime secrets.
 
 | Variable | Consumed by | When | Required |
 | --- | --- | --- | --- |
@@ -262,6 +264,8 @@ header) on every request — it is never read from the environment and never sto
 | `NUXT_CF_TIMEOUT_MS` | `runtimeConfig.cfTimeoutMs` | runtime | no — default `10000` |
 | `NUXT_CF_MAX_RETRIES` | `runtimeConfig.cfMaxRetries` | runtime | no — default `2` |
 | `NUXT_DOCS_ENABLED` | `runtimeConfig.docsEnabled` | runtime | no — default `true` |
+| `NUXT_CLOUDFLARE_API_TOKEN` | `runtimeConfig.cloudflareApiToken` | runtime secret | no — enables managed-token mode with `NUXT_DOMAIN_TOKENS` |
+| `NUXT_DOMAIN_TOKENS` | `runtimeConfig.domainTokens` | runtime secret | no — JSON map of FQDN to `sha256:<64-hex>` hash(es) |
 | `WORKERS_CI` | Nitro's host auto-detection | build | set by Workers Builds itself |
 | `CLOUDFLARE_API_TOKEN` | `wrangler deploy` | deploy | manual Cloudflare deploy only |
 | `CLOUDFLARE_ACCOUNT_ID` | `wrangler deploy` | deploy | manual Cloudflare deploy only |
@@ -285,6 +289,47 @@ That is what lets both one-click buttons work without configuration.
 
 The route is configured as a Cloudflare **custom domain**, which needs only a `pattern`;
 Cloudflare infers the zone from the hostname. No `CF_ROUTE_ZONE_NAME` is required.
+
+#### Optional managed-token mode (self-hosting)
+
+Cloudflare API tokens can only be scoped to a full zone, not a single DNS record. When
+self-hosting for your own domains, you can keep the Cloudflare API token on the server
+and hand each FRITZ!Box or `dyndns2` client a separate, record-bound update token:
+
+1. Generate a random update token and its SHA-256 hash (only `sha256:<64-hex>` hashes are
+   accepted — plaintext update tokens and wildcard hostnames are rejected):
+
+   ```bash
+   TOKEN="$(openssl rand -hex 32)"
+   HASH="$(printf '%s' "$TOKEN" | sha256sum | awk '{print $1}')"
+   echo "FRITZ!Box password: $TOKEN"
+   echo "NUXT_DOMAIN_TOKENS hash: sha256:$HASH"
+   ```
+
+2. Build a JSON map of allowed FQDNs to hash(es). Reuse the same hash across multiple
+   FQDNs for a FRITZ!Box updating several records at once, and use an array for
+   zero-downtime token rotation:
+
+   ```json
+   {
+     "home.example.com": "sha256:<home-hash>",
+     "nas.example.com": ["sha256:<home-hash>", "sha256:<nas-rotation-hash>"],
+     "cabin.example.org": "sha256:<cabin-hash>"
+   }
+   ```
+
+3. Store both values as runtime secrets (never commit the Cloudflare token or plaintext
+   update tokens to Git):
+
+   ```bash
+   pnpm exec wrangler --cwd .output secret put NUXT_CLOUDFLARE_API_TOKEN
+   pnpm exec wrangler --cwd .output secret put NUXT_DOMAIN_TOKENS
+   ```
+
+When either variable is set alone or `NUXT_DOMAIN_TOKENS` is invalid, the endpoints fail
+closed (`503` on `/api/fritz-dyndns`, `911` on `/nic/update`) and never fall back to
+passthrough mode. Both the caller's update token and the server's Cloudflare API token
+are scrubbed from error logs.
 
 #### Two Wrangler configs, and which one wins
 

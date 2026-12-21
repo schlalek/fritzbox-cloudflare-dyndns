@@ -12,6 +12,7 @@ export const RATE_LIMIT_MESSAGE = 'Too many requests.'
 export const CF_RATE_LIMIT_MESSAGE = 'Cloudflare rate limit exceeded.'
 export const UPSTREAM_UNREACHABLE_MESSAGE = 'Cloudflare API unreachable.'
 export const SERVICE_UNAVAILABLE_MESSAGE = 'Service Unavailable'
+export const INVALID_UPDATE_TOKEN_MESSAGE = 'Invalid update token.'
 
 export function zoneNotFound(zone: string): string {
   return `Zone "${zone}" not found.`
@@ -19,6 +20,10 @@ export function zoneNotFound(zone: string): string {
 
 export function zoneNotAllowed(zone: string): string {
   return `Zone "${zone}" is not allowed on this instance.`
+}
+
+export function recordNotAllowed(record: string): string {
+  return `Record "${record}" is not allowed for this token.`
 }
 
 export function aRecordNotFound(record: string): string {
