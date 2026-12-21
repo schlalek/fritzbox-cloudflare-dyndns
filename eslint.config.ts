@@ -17,6 +17,11 @@ export default withNuxt(antfu({
     ...vendoredSkills,
   ],
 }, {
+  files: ['server/utils/useLogger.ts'],
+  rules: {
+    'no-console': 'off',
+  },
+}, {
   name: 'local/no-comments',
   files: ['**/*.{js,mjs,cjs,ts,mts,cts,vue,json,jsonc,json5,yml,yaml}'],
   ignores: ['**/*.md/**'],

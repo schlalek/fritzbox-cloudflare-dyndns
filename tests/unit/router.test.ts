@@ -67,4 +67,124 @@ describe('useLogger', () => {
       ...summary,
     })
   })
+
+  it('logs Error instances cleanly without %c or CSS styling', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { logger } = useLogger()
+      const err = new Error('domainTokens must be valid JSON.')
+      logger.error(err)
+
+      expect(errorSpy).toHaveBeenCalledOnce()
+      const line = errorSpy.mock.calls[0]?.[0] as string
+      expect(line).toContain('Error: domainTokens must be valid JSON.')
+      expect(line).not.toContain('%c')
+      expect(line).not.toContain('background:')
+    }
+    finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('preserves Error name, message, headerless stacks, missing stacks, and nested causes up to max depth', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { logger } = useLogger()
+
+      const headerless = new TypeError('bad input')
+      headerless.stack = '    at parseManagedAuth (index.js:13137:11)'
+      logger.error(headerless)
+      expect(errorSpy.mock.calls[0]?.[0]).toBe('TypeError: bad input\n    at parseManagedAuth (index.js:13137:11)')
+
+      const emptyMsg = new Error('placeholder')
+      emptyMsg.message = ''
+      emptyMsg.stack = undefined
+      logger.error(emptyMsg)
+      expect(errorSpy.mock.calls[1]?.[0]).toBe('Error')
+
+      let chain: Error = new Error('level-5')
+      for (let i = 4; i >= 0; i -= 1) {
+        chain = new Error(`level-${i}`, { cause: chain })
+      }
+      logger.error(chain)
+      const chainedLine = errorSpy.mock.calls[2]?.[0] as string
+      expect(chainedLine).toContain('Error: level-0')
+      expect(chainedLine).toContain('Caused by: Error: level-1')
+      expect(chainedLine).toContain('Caused by: Error: level-4')
+      expect(chainedLine).not.toContain('level-5')
+    }
+    finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('emits pure JSON via console.info for logUpdateSummary with the real logger', () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const { logger } = useLogger()
+      const summary = {
+        requestId: 'req-99',
+        endpoint: 'nic-update' as const,
+        zone: 'example.com',
+        fqdns: ['home.example.com'],
+        families: ['A'],
+        actions: ['unchanged'],
+        status: 'success',
+        httpStatus: 200,
+        durationMs: 7,
+      }
+
+      logUpdateSummary(logger, summary)
+
+      expect(infoSpy).toHaveBeenCalledOnce()
+      const line = infoSpy.mock.calls[0]?.[0] as string
+      expect(line).not.toContain('%c')
+      expect(JSON.parse(line)).toStrictEqual({
+        event: 'dyndns_update_processed',
+        ...summary,
+      })
+    }
+    finally {
+      infoSpy.mockRestore()
+    }
+  })
+
+  it('routes warn, log, and debug levels and handles tags, objects, undefined, circular values, log objects, and empty calls', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})
+    try {
+      const { logger } = useLogger()
+      logger.level = 5
+
+      logger.warn('careful')
+      expect(warnSpy).toHaveBeenCalledWith('careful')
+
+      logger.log('plain', { ok: true }, undefined)
+      expect(logSpy).toHaveBeenCalledWith('plain {"ok":true} undefined')
+
+      const circular: Record<string, unknown> = {}
+      circular.self = circular
+      logger.log(circular)
+      expect(logSpy).toHaveBeenCalledWith('[object Object]')
+
+      logger.debug('trace-detail')
+      expect(debugSpy).toHaveBeenCalledWith('trace-detail')
+
+      logger.withTag('dyndns').warn('tagged')
+      expect(warnSpy).toHaveBeenCalledWith('[dyndns] tagged')
+
+      logger.log({ message: 'from-message' })
+      expect(logSpy).toHaveBeenCalledWith('from-message')
+
+      const callsBefore = logSpy.mock.calls.length
+      logger.log()
+      expect(logSpy).toHaveBeenCalledTimes(callsBefore)
+    }
+    finally {
+      warnSpy.mockRestore()
+      logSpy.mockRestore()
+      debugSpy.mockRestore()
+    }
+  })
 })
