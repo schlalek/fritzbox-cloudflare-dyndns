@@ -12,6 +12,12 @@ This is a DynDNS Service that can be used to update the IP address of a Fritz!Bo
 5️⃣ Supports both IPv4 and IPv6
 6️⃣ Utilizes DNS A-Records and AAAA-Records instead of CNAME-Records (e.g., via Fritz.net)
 7️⃣ Runs on the cloud in a serverless environment (vercel / cloudflare)
+8️⃣ Updates several records in one call, including the apex (`@`) and LAN hosts behind the FRITZ!Box via `ipv6prefix` + `ipv6suffix`
+9️⃣ Also speaks `dyndns2` (`/nic/update`) for `ddclient`, `inadyn` and similar clients
+🔟 Token via `?token=`, `Authorization: Bearer` or HTTP Basic password
+➕ Optional: create missing records, restrict zones, and Cloudflare Workers bindings (KV cache, Rate Limiting, Analytics Engine)
+➕ Optional managed-token mode with record-bound update tokens
+➕ Request IDs (`X-Request-ID`), structured summary logs and token redaction
 
 ## Setup Service and configure Fritz!Box
 
@@ -29,7 +35,7 @@ Under **Zone Resources → Include → Specific zone**, pick the one zone your F
 
 Create an A- and AAAA-record for your domain in Cloudflare. The A-record should point to your IPv4 address and the AAAA-record should point to your IPv6 address.
 
-Set the TTL of each Record to 1 minute. The Service will only update existing records. It will not delete or create new records, to avoid polluting your DNS zone in case of a configuration error.
+Set the TTL of each Record to 1 minute. By default the Service only updates existing records. It never deletes records, and it creates missing ones only if you opt in with `NUXT_CREATE_MISSING_RECORDS=true`, to avoid polluting your DNS zone in case of a configuration error.
 
 #### A-Record example
 
@@ -132,6 +138,34 @@ Please note, if you self-host your service URL will be different — replace the
 the rest of the URL as-is. A Cloudflare deployment made with the button above answers on
 `https://<worker-name>.<your-subdomain>.workers.dev/api/fritz-dyndns/?token=...`, and a Vercel
 deployment on `https://some-random-name.vercel.app/api/fritz-dyndns/?token=...`.
+
+#### Several records, the apex and LAN hosts
+
+- `record` accepts a relative label (`home`), `@` or the zone name for the apex, a full FQDN, or a comma-separated list (`record=home,nas,@`).
+- `ipv4` is applied to **every** listed record. A listed record without an A record makes the call return `207` (partial), unless `NUXT_CREATE_MISSING_RECORDS=true`.
+- To publish AAAA records for devices behind the FRITZ!Box, append the delegated prefix and per-host interface IDs:
+
+```
+https://fritzdns.example.com/api/fritz-dyndns/?token=<pass>&zone=example.com&record=home,nas&ipv4=<ipaddr>&ipv6=<ip6addr>&ipv6prefix=<ip6lanprefix>&ipv6suffix=nas:9e6b:ff:fe50:179a
+```
+
+`ipv6` is used for records without a suffix, and every record in `ipv6suffix` must also be in `record`.
+
+> **Breaking change:** the success response key is now `status` (`success` or `partial`) together with a `results` array. Clients that read `state` must switch. Only `/api/health-check` still returns `state: "ok"`.
+
+#### Optional Workers bindings
+
+Set these as **build** variables (see [Environment variables](#environment-variables)); each binding is omitted from the generated Worker config when its variable is unset.
+
+| Binding | Variable | Create it with |
+| --- | --- | --- |
+| `DYNDNS_CACHE` (KV zone/record cache, SHA-256-hashed token keys, TTL at least 60 s) | `CF_KV_NAMESPACE_ID` | `pnpm exec wrangler kv namespace create DYNDNS_CACHE` |
+| `RATE_LIMITER` (answers `429` / `abuse`) | `CF_RATE_LIMIT_NAMESPACE_ID` (any unique integer), `CF_RATE_LIMIT_LIMIT`, `CF_RATE_LIMIT_PERIOD` (`10` or `60`) | none |
+| `ANALYTICS` (Analytics Engine) | `CF_ANALYTICS_DATASET` | dataset is created on first write |
+
+#### Workers Builds commands
+
+In **Worker → Settings → Build**: build command `pnpm build`, deploy command `pnpm exec wrangler deploy` (or `pnpm exec wrangler --cwd .output deploy`). Set `PNPM_VERSION` to the `packageManager` version, `CF_*` as build variables and `NUXT_*` as runtime variables.
 
 ### API reference
 
