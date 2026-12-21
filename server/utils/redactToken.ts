@@ -13,9 +13,9 @@ function toSecretList(secret?: string | readonly string[]): readonly string[] {
   if (secret === undefined) {
     return []
   }
-  return Array.isArray(secret)
-    ? secret
-    : [secret]
+  return typeof secret === 'string'
+    ? [secret]
+    : secret
 }
 
 function redactString(input: string, secrets: readonly string[]): string {
