@@ -3,7 +3,14 @@ import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { flushPromises } from '@vue/test-utils'
 import { defineEventHandler } from 'h3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aaaaRecordNotFound, aRecordNotFound, MISSING_IP_MESSAGE, zoneNotFound } from '~~/shared/dyndnsMessages'
+import {
+  aaaaRecordNotFound,
+  aRecordNotFound,
+  INVALID_UPDATE_TOKEN_MESSAGE,
+  MISSING_IP_MESSAGE,
+  recordNotAllowed,
+  zoneNotFound,
+} from '~~/shared/dyndnsMessages'
 import SetupPage from '~/pages/setup.vue'
 
 type Page = Pick<VueWrapper, 'findAll' | 'get'>
@@ -90,6 +97,19 @@ describe('setup page', () => {
 
       expect(page.html()).not.toContain('deploy.workers.cloudflare.com')
       expect(page.html()).not.toContain('vercel.com/new')
+    })
+
+    it('documents optional managed-token mode inside a disclosure', async () => {
+      const page = await mountSuspended(SetupPage)
+      const disclosure = page.findAll('section[aria-labelledby="step-token"] details')
+        .find(element => element.text().includes('Self-hosting: keep the Cloudflare token on the server'))
+      expect(disclosure).toBeDefined()
+      const text = disclosure!.text()
+
+      expect(text).toContain('NUXT_CLOUDFLARE_API_TOKEN')
+      expect(text).toContain('NUXT_DOMAIN_TOKENS')
+      expect(text).toContain('sha256:')
+      expect(disclosure!.findAll('input, textarea, img')).toHaveLength(0)
     })
   })
 
@@ -205,6 +225,8 @@ describe('setup page', () => {
     it.each([
       zoneNotFound('example.com'),
       'Zone "example.com" is not allowed on this instance.',
+      INVALID_UPDATE_TOKEN_MESSAGE,
+      recordNotAllowed('home.example.com'),
       'Cloudflare authentication failed.',
       'Cloudflare authorization failed.',
       aRecordNotFound('home.example.com'),

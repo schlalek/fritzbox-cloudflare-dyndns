@@ -8,7 +8,9 @@ import {
   CF_RATE_LIMIT_MESSAGE,
   INVALID_IPV4_MESSAGE,
   INVALID_IPV6_MESSAGE,
+  INVALID_UPDATE_TOKEN_MESSAGE,
   MISSING_IP_MESSAGE,
+  recordNotAllowed,
   zoneNotAllowed,
   zoneNotFound,
 } from '~~/shared/dyndnsMessages'
@@ -149,7 +151,7 @@ const fritzboxFields = computed<Field[]>(() => [
     note: 'any value, the service ignores it',
     copy: true,
   },
-  { label: 'Password (Kennwort)', value: '●●●●●●', note: 'your Cloudflare API token from step 01' },
+  { label: 'Password (Kennwort)', value: '●●●●●●', note: 'your Cloudflare API token from step 01 (or per-domain update token in managed-token mode)' },
 ])
 
 const TROUBLE = [
@@ -160,6 +162,14 @@ const TROUBLE = [
   {
     message: zoneNotAllowed(ZONE),
     fix: 'This Instance restricts updates via allowedZones. Check the zone parameter or ask the Instance operator to allow your zone.',
+  },
+  {
+    message: INVALID_UPDATE_TOKEN_MESSAGE,
+    fix: 'Managed-token mode is enabled, and the supplied Password (Kennwort) does not match any sha256: hash configured in NUXT_DOMAIN_TOKENS.',
+  },
+  {
+    message: recordNotAllowed(HOSTNAME),
+    fix: 'The update token is valid, but it is not authorized for this hostname in NUXT_DOMAIN_TOKENS.',
   },
   {
     message: AUTH_FAILED_MESSAGE,
@@ -249,6 +259,22 @@ const TROUBLE = [
           </ULink>
         </p>
         <ScreenshotToggle :shots="SCREENSHOTS.token" :step="STEPS.token.number" />
+        <details class="mt-(--sp-4) rounded-(--radius) border border-(--crt-line) bg-(--crt-screen) p-(--sp-3)">
+          <summary class="cursor-pointer text-(--p-100)">
+            Self-hosting: keep the Cloudflare token on the server ▸
+          </summary>
+          <p>
+            On a self-hosted Instance, you can store your Cloudflare API token as the runtime secret
+            <code>NUXT_CLOUDFLARE_API_TOKEN</code> and map each allowed hostname to one or more
+            <code>sha256:&lt;64-hex&gt;</code> hashes in <code>NUXT_DOMAIN_TOKENS</code> (never
+            commit secrets to Git). Then enter each domain's random update token in the FRITZ!Box
+            <em>Password (Kennwort)</em> field instead of the Cloudflare token.
+          </p>
+          <pre class="overflow-x-auto rounded-(--radius) border border-(--crt-line-hi) bg-(--crt-void) p-(--sp-3) text-step--1 text-(--p-100)"><code>TOKEN="$(openssl rand -hex 32)"
+HASH="$(printf '%s' "$TOKEN" | sha256sum | awk '{print $1}')"
+echo "update token: $TOKEN"
+echo "hash: sha256:$HASH"</code></pre>
+        </details>
       </section>
 
       <section aria-labelledby="step-records">
